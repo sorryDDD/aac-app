@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aac-board-studio-v4';
+const CACHE_NAME = 'aac-board-studio-v5';
 const SCOPE_PATH = new URL(self.registration.scope).pathname;
 const appUrl = (path = '') => `${SCOPE_PATH}${path}`;
 const STATIC_SHELL = [appUrl('manifest.webmanifest'), appUrl('icon.svg'), appUrl('maskable-icon.svg')];

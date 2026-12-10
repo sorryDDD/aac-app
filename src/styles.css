@@ -571,6 +571,7 @@ textarea:focus-visible,
   width: max(56px, env(safe-area-inset-top));
   height: max(56px, calc(48px + env(safe-area-inset-top)));
   background: rgba(23, 63, 67, 0.08);
+  cursor: pointer;
   touch-action: none;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
@@ -583,6 +584,42 @@ textarea:focus-visible,
 
 .presentationExitHotspotRight {
   right: 0;
+}
+
+.presentationBoardPicker {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: max(8px, env(safe-area-inset-left));
+  right: max(8px, env(safe-area-inset-right));
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 8px 22px rgba(18, 37, 39, 0.22);
+}
+
+.presentationBoardChoices {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+  padding: 4px;
+  overflow-x: auto;
+}
+
+.presentationBoardChoices .MuiButton-root {
+  flex: 0 0 auto;
+  min-width: 88px;
+  min-height: 48px;
+  white-space: nowrap;
+}
+
+.presentationBoardPicker .presentationBoardPickerClose {
+  width: 48px;
+  height: 48px;
+  margin-top: 4px;
 }
 
 @media (max-width: 1180px) {

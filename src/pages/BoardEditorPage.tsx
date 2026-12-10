@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -13,6 +13,7 @@ import {
   IconButton,
   InputLabel,
   MenuItem,
+  Modal,
   Select,
   Slider,
   Snackbar,
@@ -23,12 +24,13 @@ import {
   Typography
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
+import CloseIcon from '@mui/icons-material/Close';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DeleteIcon from '@mui/icons-material/Delete';
 import DriveFileRenameOutlineIcon from '@mui/icons-material/DriveFileRenameOutline';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import SaveIcon from '@mui/icons-material/Save';
-import type { PointerEvent as ReactPointerEvent, SyntheticEvent, TouchEvent as ReactTouchEvent } from 'react';
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, SyntheticEvent } from 'react';
 import type { AacButtonRecord, BoardItem, BoardRecord, Point } from '../types/aac';
 import { useAacStore } from '../store/aacStore';
 import {
@@ -48,6 +50,23 @@ import { UsageControls } from '../components/UsageControls';
 
 const MOVE_START_THRESHOLD_PX = 8;
 const PRESENTATION_EXIT_HOLD_MS = 3000;
+const PRESENTATION_TAP_MAX_MS = 350;
+const PRESENTATION_TAP_INTERVAL_MS = 500;
+const PRESENTATION_TAP_MOVEMENT_PX = 12;
+
+type PresentationHotspotPress = {
+  pointerId: number;
+  startedAt: number;
+  x: number;
+  y: number;
+  exitTimer: number;
+};
+
+type PresentationHotspotTaps = {
+  target: HTMLElement;
+  lastTapAt: number;
+  count: number;
+};
 
 type DragState =
   | {
@@ -121,7 +140,16 @@ export function BoardEditorPage() {
   const [message, setMessage] = useState<string>();
   const [pageError, setPageError] = useState<string>();
   const [exitPresentationDialogOpen, setExitPresentationDialogOpen] = useState(false);
-  const exitHoldTimerRef = useRef<number | undefined>(undefined);
+  const [presentationBoardsOpen, setPresentationBoardsOpen] = useState(false);
+  const hotspotPressRef = useRef<PresentationHotspotPress | null>(null);
+  const hotspotTapsRef = useRef<PresentationHotspotTaps | null>(null);
+
+  const clearHotspotPress = useCallback(() => {
+    if (hotspotPressRef.current) {
+      window.clearTimeout(hotspotPressRef.current.exitTimer);
+      hotspotPressRef.current = null;
+    }
+  }, []);
 
   const activeBoard = useMemo(
     () => boards.find((board) => board.id === activeBoardId) ?? boards[0],
@@ -147,40 +175,33 @@ export function BoardEditorPage() {
     return () => setPresentationMode(false);
   }, [setPresentationMode]);
 
-	  useEffect(() => {
-	    if (!presentationMode) {
-	      return undefined;
-	    }
+  useEffect(() => {
+    if (!presentationMode) {
+      return undefined;
+    }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !presentationBoardsOpen) {
         setPresentationMode(false);
       }
     };
 
-	    window.addEventListener('keydown', handleKeyDown);
-	    return () => {
-	      window.removeEventListener('keydown', handleKeyDown);
-	    };
-		  }, [presentationMode, setPresentationMode]);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [presentationBoardsOpen, presentationMode, setPresentationMode]);
 
   useEffect(() => {
     if (!presentationMode) {
       setExitPresentationDialogOpen(false);
-      if (exitHoldTimerRef.current) {
-        window.clearTimeout(exitHoldTimerRef.current);
-        exitHoldTimerRef.current = undefined;
-      }
+      setPresentationBoardsOpen(false);
+      return undefined;
     }
-  }, [presentationMode]);
 
-  useEffect(() => {
     return () => {
-      if (exitHoldTimerRef.current) {
-        window.clearTimeout(exitHoldTimerRef.current);
-      }
+      clearHotspotPress();
+      hotspotTapsRef.current = null;
     };
-  }, []);
+  }, [clearHotspotPress, presentationMode]);
 
   useEffect(() => {
     if (!dragState || !activeBoard) {
@@ -375,58 +396,80 @@ export function BoardEditorPage() {
 	    setPresentationMode(true);
 	  };
 
-  const handleStartPresentationExitHold = (event: ReactPointerEvent<HTMLElement> | ReactTouchEvent<HTMLElement>) => {
-    event.preventDefault();
+  const handleStartHotspotPress = (event: ReactPointerEvent<HTMLElement>) => {
     event.stopPropagation();
 
-    if (!presentationMode || exitHoldTimerRef.current) {
+    if (!event.isPrimary || event.button !== 0 || hotspotPressRef.current) {
+      clearHotspotPress();
+      hotspotTapsRef.current = null;
       return;
     }
 
-    exitHoldTimerRef.current = window.setTimeout(() => {
-      exitHoldTimerRef.current = undefined;
+    const exitTimer = window.setTimeout(() => {
+      clearHotspotPress();
+      hotspotTapsRef.current = null;
       setExitPresentationDialogOpen(true);
     }, PRESENTATION_EXIT_HOLD_MS);
+    hotspotPressRef.current = {
+      pointerId: event.pointerId,
+      startedAt: performance.now(),
+      x: event.clientX,
+      y: event.clientY,
+      exitTimer
+    };
   };
 
-  const handleStartPresentationExitPointerHold = (event: ReactPointerEvent<HTMLElement>) => {
-    if (event.pointerType === 'touch') {
+  const handleFinishHotspotPress = (event: ReactPointerEvent<HTMLElement>) => {
+    const press = hotspotPressRef.current;
+    if (press?.pointerId !== event.pointerId) {
       return;
     }
 
-    handleStartPresentationExitHold(event);
-  };
-
-  const handleStartPresentationExitTouchHold = (event: ReactTouchEvent<HTMLElement>) => {
-    handleStartPresentationExitHold(event);
-  };
-
-  const handleCancelPresentationExitHold = (event?: ReactPointerEvent<HTMLElement> | ReactTouchEvent<HTMLElement>) => {
-    event?.preventDefault();
-    event?.stopPropagation();
-
-    if (!exitHoldTimerRef.current) {
+    clearHotspotPress();
+    const now = performance.now();
+    const target = event.currentTarget;
+    const movement = Math.hypot(event.clientX - press.x, event.clientY - press.y);
+    if (
+      now - press.startedAt > PRESENTATION_TAP_MAX_MS ||
+      movement > PRESENTATION_TAP_MOVEMENT_PX ||
+      !isInsideRect(target.getBoundingClientRect(), event.clientX, event.clientY)
+    ) {
+      hotspotTapsRef.current = null;
       return;
     }
 
-    window.clearTimeout(exitHoldTimerRef.current);
-    exitHoldTimerRef.current = undefined;
+    const previous = hotspotTapsRef.current;
+    const count = previous?.target === target && press.startedAt - previous.lastTapAt <= PRESENTATION_TAP_INTERVAL_MS
+      ? previous.count + 1
+      : 1;
+    hotspotTapsRef.current = { target, lastTapAt: now, count };
   };
 
-  const handleCancelPresentationExitPointerHold = (event: ReactPointerEvent<HTMLElement>) => {
-    if (event.pointerType === 'touch') {
-      return;
+  const handleHotspotClick = (event: ReactMouseEvent<HTMLElement>) => {
+    const taps = hotspotTapsRef.current;
+    // Open on click so the touch that opened the picker cannot select a board.
+    if (taps?.target === event.currentTarget && taps.count >= 3) {
+      hotspotTapsRef.current = null;
+      setPresentationBoardsOpen(true);
     }
-
-    handleCancelPresentationExitHold(event);
   };
 
-  const handleCancelPresentationExitTouchHold = (event: ReactTouchEvent<HTMLElement>) => {
-    handleCancelPresentationExitHold(event);
+  const handleCancelHotspotPress = (event: ReactPointerEvent<HTMLElement>) => {
+    if (hotspotPressRef.current?.pointerId === event.pointerId) {
+      clearHotspotPress();
+      hotspotTapsRef.current = null;
+    }
+  };
+
+  const handleMoveHotspotPress = (event: ReactPointerEvent<HTMLElement>) => {
+    // Direct touch retains pointer capture, even after the finger leaves the corner.
+    if (!isInsideRect(event.currentTarget.getBoundingClientRect(), event.clientX, event.clientY)) {
+      handleCancelHotspotPress(event);
+    }
   };
 
   const handleExitPresentation = () => {
-    handleCancelPresentationExitHold();
+    clearHotspotPress();
     setExitPresentationDialogOpen(false);
     setPresentationMode(false);
   };
@@ -481,7 +524,10 @@ export function BoardEditorPage() {
   const dragButton = dragState?.kind === 'new' ? buttonMap.get(dragState.buttonId) : undefined;
 
   return (
-    <Box className={`boardEditorPage ${presentationMode ? 'boardEditorPresentationPage' : ''}`}>
+    <Box
+      className={`boardEditorPage ${presentationMode ? 'boardEditorPresentationPage' : ''}`}
+      onPointerDown={presentationMode ? () => { hotspotTapsRef.current = null; } : undefined}
+    >
       {!presentationMode ? (
         <Box className="boardToolbar" component="section" aria-label="보드 관리">
           <FormControl size="small" className="boardSelectControl">
@@ -624,28 +670,44 @@ export function BoardEditorPage() {
 
       {presentationMode ? (
         <>
-          <Box
-            className="presentationExitHotspot presentationExitHotspotLeft"
-            aria-hidden="true"
-            onPointerDown={handleStartPresentationExitPointerHold}
-            onPointerUp={handleCancelPresentationExitPointerHold}
-            onTouchStart={handleStartPresentationExitTouchHold}
-            onTouchEnd={handleCancelPresentationExitTouchHold}
-            onTouchMove={preventPresentationHotspotDefault}
-            onTouchCancel={preventPresentationHotspotDefault}
-            onContextMenu={preventPresentationHotspotDefault}
-          />
-          <Box
-            className="presentationExitHotspot presentationExitHotspotRight"
-            aria-hidden="true"
-            onPointerDown={handleStartPresentationExitPointerHold}
-            onPointerUp={handleCancelPresentationExitPointerHold}
-            onTouchStart={handleStartPresentationExitTouchHold}
-            onTouchEnd={handleCancelPresentationExitTouchHold}
-            onTouchMove={preventPresentationHotspotDefault}
-            onTouchCancel={preventPresentationHotspotDefault}
-            onContextMenu={preventPresentationHotspotDefault}
-          />
+          {['Left', 'Right'].map((side) => (
+            <Box
+              key={side}
+              className={`presentationExitHotspot presentationExitHotspot${side}`}
+              aria-hidden="true"
+              onPointerDown={handleStartHotspotPress}
+              onPointerUp={handleFinishHotspotPress}
+              onPointerMove={handleMoveHotspotPress}
+              onPointerLeave={handleCancelHotspotPress}
+              onPointerCancel={handleCancelHotspotPress}
+              onClick={handleHotspotClick}
+              onContextMenu={preventPresentationHotspotDefault}
+            />
+          ))}
+
+          <Modal open={presentationBoardsOpen} onClose={() => setPresentationBoardsOpen(false)} sx={{ zIndex: 2200 }}>
+            <Box className="presentationBoardPicker" role="dialog" aria-modal="true" aria-label="판 전환">
+              <Box className="presentationBoardChoices" role="group" aria-label="판 목록">
+                {boards.map((board) => (
+                  <Button
+                    key={board.id}
+                    variant={board.id === activeBoard.id ? 'contained' : 'outlined'}
+                    aria-pressed={board.id === activeBoard.id}
+                    size="large"
+                    onClick={() => {
+                      setActiveBoard(board.id);
+                      setPresentationBoardsOpen(false);
+                    }}
+                  >
+                    {board.name}
+                  </Button>
+                ))}
+              </Box>
+              <IconButton className="presentationBoardPickerClose" aria-label="판 목록 닫기" onClick={() => setPresentationBoardsOpen(false)}>
+                <CloseIcon />
+              </IconButton>
+            </Box>
+          </Modal>
         </>
       ) : null}
 
